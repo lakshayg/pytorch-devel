@@ -1,44 +1,16 @@
-ARG BASE_IMAGE=nvcr.io/nvidia/cuda-dl-base:26.10-cuda13.4-devel-ubuntu24.04
-
+# syntax=docker/dockerfile:1
 FROM rust AS rust-tools
 RUN cargo install flamegraph && cargo install addr2line --features="bin"
 
-FROM ${BASE_IMAGE} AS perf-build
-ARG LINUX_VER="6.18"
-ARG LINUX_DIR="linux-${LINUX_VER}"
-ARG LINUX_REMOTE_ARCHIVE="https://github.com/torvalds/linux/archive/refs/tags/v${LINUX_VER}.tar.gz"
-ARG PERF_BUILD_DEPS="flex bison"
-ARG PERF_RUNTIME_DEPS="libnuma-dev libcapstone-dev libdw-dev \
-    libelf-dev libpfm4-dev libslang2-dev systemtap-sdt-dev   \
-    libtraceevent-dev libdebuginfod-dev libbabeltrace-dev    "
+FROM nvcr.io/nvidia/cuda-dl-base:26.10-cuda13.4-devel-ubuntu24.04
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends ${PERF_BUILD_DEPS} ${PERF_RUNTIME_DEPS}
-RUN curl -fL ${LINUX_REMOTE_ARCHIVE} | tar xzf - && \
-    NO_JEVENTS=1 make -C ${LINUX_DIR}/tools/perf && \
-    cp ${LINUX_DIR}/tools/perf/perf /usr/bin/perf
 
-FROM ${BASE_IMAGE}
-
-# Add the apt.llvm.org repository for the LLVM 21 toolchain
+# Install the LLVM 21 toolchain
 ADD --chmod=0644 https://apt.llvm.org/llvm-snapshot.gpg.key /etc/apt/trusted.gpg.d/apt.llvm.org.asc
 COPY llvm.sources /etc/apt/sources.list.d/llvm.sources
-
-ARG PYTHON_PKGS="python3-dev python3-venv"
-ARG GCC_PKGS="gcc-13 g++-13 gdb ninja-build"
-ARG CLANG_PKGS="clang-21 lldb-21 bolt-21 llvm-21 lld-21"
-ARG TORCH_BUILD_DEPS="git ccache libssl-dev libopenblas-dev"
-RUN DEBIAN_FRONTEND=noninteractive apt-get update &&  \
-    apt-get install -y --no-install-recommends        \
-        sudo ${PYTHON_PKGS} ${GCC_PKGS} ${CLANG_PKGS} \
-        ${TORCH_BUILD_DEPS} ${PERF_RUNTIME_DEPS}
-
-RUN git config --global safe.directory '*'                                           && \
-    update-alternatives --install /usr/bin/python    python    $(which python3)  1   && \
-    update-alternatives --install /usr/bin/cc        cc        $(which gcc-13)   1   && \
-    update-alternatives --install /usr/bin/c++       c++       $(which g++-13)   1   && \
-    update-alternatives --install /usr/bin/gcc       gcc       $(which gcc-13)   1      \
-                        --slave   /usr/bin/g++       g++       $(which g++-13)       && \
-    update-alternatives --install /usr/bin/clang     clang     $(which clang-21) 1      \
+RUN apt-get update
+RUN apt-get install -y --no-install-recommends clang-21 lldb-21 bolt-21 llvm-21 lld-21
+RUN update-alternatives --install /usr/bin/clang     clang     $(which clang-21) 1      \
                         --slave   /usr/bin/clang++   clang++   $(which clang++-21)      \
                         --slave   /usr/bin/lld       lld       $(which lld-21)          \
                         --slave   /usr/bin/ld.lld    ld.lld    $(which ld.lld-21)       \
@@ -49,9 +21,31 @@ RUN git config --global safe.directory '*'                                      
                         --slave   /usr/bin/llvm-bolt llvm-bolt $(which llvm-bolt-21)    \
                         --slave   /usr/bin/llvm-nm   llvm-nm   $(which llvm-nm-21)
 
+# Compilers and libraries for PyTorch
+ARG PYTHON_PKGS="python3-dev python3-venv"
+ARG GCC_PKGS="gcc-13 g++-13 gdb ninja-build"
+ARG TORCH_BUILD_DEPS="git ccache libssl-dev libopenblas-dev"
+RUN apt-get install -y --no-install-recommends sudo   \
+        ${PYTHON_PKGS} ${GCC_PKGS} ${CLANG_PKGS} ${TORCH_BUILD_DEPS}
+RUN git config --global safe.directory '*'                                           && \
+    update-alternatives --install /usr/bin/python    python    $(which python3)  1   && \
+    update-alternatives --install /usr/bin/cc        cc        $(which gcc-13)   1   && \
+    update-alternatives --install /usr/bin/c++       c++       $(which g++-13)   1   && \
+    update-alternatives --install /usr/bin/gcc       gcc       $(which gcc-13)   1      \
+                        --slave   /usr/bin/g++       g++       $(which g++-13)
+
+# Build and install perf
+ARG LINUX_VER="6.18"
+ARG LINUX_DIR="linux-${LINUX_VER}"
+ARG LINUX_REMOTE_ARCHIVE="https://github.com/torvalds/linux/archive/refs/tags/v${LINUX_VER}.tar.gz"
+ADD --unpack=true ${LINUX_REMOTE_ARCHIVE} /opt/
+RUN apt-get install -y --no-install-recommends flex bison pkg-config libnuma-dev \
+    libcapstone-dev libdw-dev libelf-dev libpfm4-dev libslang2-dev    \
+    systemtap-sdt-dev libtraceevent-dev libdebuginfod-dev libbabeltrace-dev
+RUN NO_JEVENTS=1 make -C /opt/${LINUX_DIR}/tools/perf && \
+    cp /opt/${LINUX_DIR}/tools/perf/perf /usr/bin/perf
 COPY --from=rust-tools /usr/local/cargo/bin/flamegraph /usr/bin/
 COPY --from=rust-tools /usr/local/cargo/bin/addr2line  /usr/bin/
-COPY --from=perf-build /usr/bin/perf                   /usr/bin/
 
 ARG UID
 ARG GID
