@@ -45,8 +45,10 @@ export CCACHE_NOHASHDIR  := 1
 export CCACHE_BASEDIR    := $(CURDIR)
 export CCACHE_SLOPPINESS := pch_defines,time_macros
 
+.venv: export CUDA_INDEX?=cu$(shell nvidia-smi --version | sed -n '/CUDA/s/[^0-9]//gp')
 .venv: requirements.txt requirements-build.txt $(MAKEFILE_ROOT)/requirements.txt
 	python -m venv $@
+	$@/bin/pip config --site set global.extra-index-url https://download.pytorch.org/whl/nightly/$(CUDA_INDEX)
 	$@/bin/pip install $(addprefix -r ,$^)
 
 .PHONY: build-%
