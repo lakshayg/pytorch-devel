@@ -5,6 +5,8 @@ libclang
 # deps for torch.compile and flop counting
 triton
 
-# deps for cutedsl
+# TransformerEngine and CuTeDSL
+nvidia-cutlass-dsl[cu13]==4.8.1
+nvidia-cudnn-frontend
 apache-tvm-ffi
-nvidia-cutlass-dsl[cu13]
+pybind11
